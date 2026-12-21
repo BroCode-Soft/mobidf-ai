@@ -126,11 +126,6 @@ jobs:
           ENVEOF
           
           echo "✓ .env.production configured from GitHub Secrets"
-          echo "✓ POSTGRES_PASSWORD: $(grep POSTGRES_PASSWORD .env.production | cut -c1-20)..."
-          echo "✓ SECRET_KEY: $(grep SECRET_KEY .env.production | cut -c1-20)..."
-          echo "✓ CORS_ORIGINS: $(grep CORS_ORIGINS .env.production)"
-          echo "✓ NEXT_PUBLIC_API_URL: $(grep NEXT_PUBLIC_API_URL .env.production)"
-          echo "✓ NODE_ENV: $(grep NODE_ENV .env.production)"
 
       - name: Log in to Container Registry on self-hosted
         run: |
@@ -203,17 +198,6 @@ jobs:
           echo ""
           echo "Frontend health check:"
           curl -f http://localhost:3000 || echo "Frontend health check pending..."
-          
-          echo ""
-          echo "Verifying .env.production was loaded:"
-          echo "  PostgreSQL environment:"
-          docker exec mobidf-postgres env | grep "POSTGRES_PASSWORD" | cut -c1-50
-          
-          echo "  Backend environment:"
-          docker exec mobidf-backend env | grep -E "CORS_ORIGINS|NODE_ENV|DEBUG" || echo "Backend still starting..."
-          
-          echo "  Frontend environment:"
-          docker exec mobidf-frontend env | grep -E "NEXT_PUBLIC_API_URL|NODE_ENV" || echo "Frontend still starting..."
           
           echo ""
           echo "✓ Services deployment verification complete"
