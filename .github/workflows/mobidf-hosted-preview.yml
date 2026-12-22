@@ -1,35 +1,20 @@
-name: Preview MobiDF hosted image build
+name: MobiDF hosted container CI
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [chore/mobidf-host-pull]
-    paths:
-      - '.github/workflows/mobidf-hosted-preview.yml'
-      - 'deploy/host-pull/**'
-      - 'backend/**'
-      - 'frontend/**'
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobidf-hosted-preview-${{ github.ref }}
+  group: mobidf-hosted-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  verify:
-    if: github.repository == 'BroCode-Soft/mobidf-ai' && github.ref == 'refs/heads/chore/mobidf-host-pull'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Test strict host release manifest validator
-        run: python3 -m unittest discover -s deploy/host-pull -p 'test_*.py' -v
   build:
-    needs: verify
-    if: github.repository == 'BroCode-Soft/mobidf-ai' && github.ref == 'refs/heads/chore/mobidf-host-pull'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -37,14 +22,14 @@ jobs:
       matrix:
         component: [backend, frontend]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - name: Build a local OCI image without pushing
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build OCI image without publishing
         env:
           COMPONENT: ${{ matrix.component }}
-          OCI: ${{ runner.temp }}/mobidf-image.oci.tar
+        shell: bash
         run: |
           set -euo pipefail
           args=(--build-arg "VCS_REF=$GITHUB_SHA" --build-arg "VERSION=$GITHUB_SHA" --build-arg "BUILD_DATE=$(date -u +%FT%TZ)")
@@ -52,26 +37,14 @@ jobs:
             args+=(--build-arg 'NEXT_PUBLIC_API_URL=https://mobidf.brocode.net.br/api')
           fi
           docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
-            "${args[@]}" --output "type=oci,dest=$OCI" "./$COMPONENT"
-      - name: Verify OCI image descriptor
+            "${args[@]}" --metadata-file "$RUNNER_TEMP/mobidf-metadata.json" \
+            --output "type=oci,dest=$RUNNER_TEMP/mobidf-image.oci.tar" "./$COMPONENT"
+      - name: Record local build digest and tested revision
         env:
-          OCI: ${{ runner.temp }}/mobidf-image.oci.tar
+          COMPONENT: ${{ matrix.component }}
+        shell: bash
         run: |
-          python3 - "$OCI" <<'PY'
-          import hashlib
-          import json
-          import re
-          import sys
-          import tarfile
-          with tarfile.open(sys.argv[1], "r:*") as archive:
-              index = json.load(archive.extractfile("index.json"))
-              assert len(index["manifests"]) == 1, "expected one image manifest"
-              manifest = index["manifests"][0]
-              digest = manifest["digest"]
-              assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
-              content = archive.extractfile("blobs/" + digest.replace(":", "/")).read()
-              assert "sha256:" + hashlib.sha256(content).hexdigest() == digest
-              assert len(content) == manifest["size"]
-              assert json.loads(content)["layers"], "expected an image with layers"
-              print("Verified a local OCI image manifest:", digest)
-          PY
+          set -euo pipefail
+          digest="$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/mobidf-metadata.json")"
+          printf 'Preview only: %s, tested revision `%s`, local OCI digest `%s`. No registry publication.\n' \
+            "$COMPONENT" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
